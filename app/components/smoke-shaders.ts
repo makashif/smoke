@@ -24,6 +24,7 @@ uniform float uTime;
 uniform vec2 uResolution;
 uniform float uLogoScale;
 uniform vec2 uOffset;
+uniform float uAngle;
 uniform sampler2D uNoiseTexture;
 uniform sampler2D uLogoTexture;
 uniform sampler2D uTrailTexture;
@@ -77,6 +78,15 @@ vec3 gamma_encode(vec3 lrgb) {
     return sqrt(lrgb);
 }
 
+// Rotate a signed uv around the center. The star field, the vignette and the
+// light gradient are all built around a source at +x, so rotating the space they
+// are evaluated in swings the whole light around the logo. Identity at uAngle = 0.
+vec2 rotate(vec2 v, float a) {
+    float c = cos(a);
+    float s = sin(a);
+    return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
+}
+
 // Turbulence waves
 vec2 turbulence(vec2 p, float freq, float num) {
     mat2 rot = mat2(0.6, -0.8, 0.8, 0.6);
@@ -100,8 +110,8 @@ vec3 star(inout vec2 p) {
     #define STAR_STRETCH 0.7
     #define STAR_CURVE 0.5
 
-    // Signed range [-1, 1]
-    vec2 suv = p * 2.0 - 1.0;
+    // Signed range [-1, 1], rotated into the light's frame
+    vec2 suv = rotate(p * 2.0 - 1.0, -uAngle);
     // Coordinates relative to right side
     vec2 right = suv - vec2(1.0, 0.0);
 
@@ -133,8 +143,8 @@ vec3 star(inout vec2 p) {
 
     // Chroma phase shift
     const vec3 chrom = vec3(0.0, 0.1, 0.2);
-    // Color rays
-    col *= exp(p.x *
+    // Color rays (0.5 + 0.5 * suv.x is p.x in the rotated frame)
+    col *= exp((0.5 + 0.5 * suv.x) *
                 cos(turb.y * 5.0 + 0.4 * (uTime + turb.x * 1.0) + chrom) *
                 cos(turb.y * 7.0 - 0.5 * (uTime - turb.x * 1.5) + chrom) *
                 cos(turb.y * 9.0 + 0.6 * (uTime + turb.x * 2.0) + chrom)
@@ -169,8 +179,9 @@ void main() {
     vec2 dir = vec2(0);
     // Glow intensity
     float glow = 0.0;
-    // UV distortions
-    vec2 distort = uOffset;
+    // UV distortions. uOffset pushes the source away from the frame edge, so it
+    // has to swing with the light or the source drifts on screen and blows out.
+    vec2 distort = rotate(uOffset, uAngle);
 
     // Bounding box check
     if (logoUv.x >= 0.0 && logoUv.x <= 1.0 && logoUv.y >= 0.0 && logoUv.y <= 1.0) {
@@ -216,10 +227,15 @@ void main() {
     // Get star color
     vec3 col = star(starUv);
 
+    // Screen and star uvs in the light's frame, for every term below that fades
+    // towards the source
+    vec2 rsuv = rotate(suv, -uAngle);
+    float rStarX = 0.5 + 0.5 * rotate(starUv * 2.0 - 1.0, -uAngle).x;
+
     // Vertical vignette
-    float vig = 1.0 - abs(suv.y);
+    float vig = 1.0 - abs(rsuv.y);
     // Horizontal fade
-    vig *= 0.5 + 0.5 * suv.x;
+    vig *= 0.5 + 0.5 * rsuv.x;
     // Apply vignette
     col *= vig * vig;
 
@@ -229,16 +245,16 @@ void main() {
     col = gamma_encode(col);
 
     // Light gradient
-    float yy = suv.y + 0.03;
-    yy = max(1.0 - 1e1 * yy * yy / max(0.5 + 1.5 * starUv.x, 0.1), 0.0);
-    float light = max(0.5 + 0.5 * starUv.x, 0.0) * yy;
+    float yy = rsuv.y + 0.03;
+    yy = max(1.0 - 1e1 * yy * yy / max(0.5 + 1.5 * rStarX, 0.1), 0.0);
+    float light = max(0.5 + 0.5 * rStarX, 0.0) * yy;
     light += 2.0 * (1.0 - light) * glow;
 
     // Rim
     float tint = GLOW_TINT * dir.x * glow;
-    vec3 hue = mix(GLOW_RED, GLOW_BLUE, 1.0 + suv.x + tint);
+    vec3 hue = mix(GLOW_RED, GLOW_BLUE, 1.0 + rsuv.x + tint);
     float alpha = 1.0 - (1.0 - pow(yy, LIGHT_EXP)) * glow;
-    vec3 rim = GLOW_STRENGTH * light * light * light * light * alpha * (0.5 + 0.5 * suv.x) * hue;
+    vec3 rim = GLOW_STRENGTH * light * light * light * light * alpha * (0.5 + 0.5 * rsuv.x) * hue;
 
     // Rim tone mapping
     rim /= (1.0 + rim);
@@ -270,6 +286,7 @@ uniform float uLogoScale;
 uniform vec2 uMouse;
 uniform vec2 uMouseVelocity;
 uniform vec2 uResolution;
+uniform float uAngle;
 uniform sampler2D uNoiseTexture;
 uniform sampler2D uPreviousFrame;
 uniform sampler2D uLogoTexture;
@@ -303,12 +320,20 @@ uniform sampler2D uLogoTexture;
 #define TURB_FREQ 50.0
 #define TURB_EXP 1.3
 
+// Rotate a vector. Identity at uAngle = 0.
+vec2 rotate(vec2 v, float a) {
+    float c = cos(a);
+    float s = sin(a);
+    return vec2(c * v.x - s * v.y, s * v.x + c * v.y);
+}
+
 vec2 turbulence(vec2 p) {
     mat2 rot = mat2(0.6, -0.8, 0.8, 0.6);
     vec2 turb = vec2(0.0);
     float freq = TURB_FREQ;
+    vec2 turbVel = rotate(TURB_VEL, uAngle);
     for (float i = 0.0; i < TURB_NUM; i++) {
-        vec2 pos = p + TURB_SPEED * i * uTime * TURB_VEL;
+        vec2 pos = p + TURB_SPEED * i * uTime * turbVel;
         float phase = freq * (pos * rot).y + TURB_SPEED * uTime * freq * 0.1;
         turb += rot[0] * sin(phase) / freq;
         rot *= mat2(0.6, -0.8, 0.8, 0.6);
@@ -333,8 +358,8 @@ void main() {
 
     // Delta rate
     float delta = 144.0 * uDeltaTime;
-    // Scroll velocity
-    vec2 scroll = SCROLL_SPEED * vec2(1.0, vUv.y - 0.5) * ratio;
+    // Scroll velocity (drifts away from the light, so it turns with it)
+    vec2 scroll = SCROLL_SPEED * rotate(vec2(1.0, vUv.y - 0.5), uAngle) * ratio;
     // Turbulent distortion vector
     vec2 turb = turbulence((vUv + scroll) / ratio);
     // Distortion velocity
@@ -369,8 +394,8 @@ void main() {
         falloff *= min(trailD / (0.001 + trailD), 1.0);
     }
 
-    // Compute brightness value
-    vec2 suv = (uMouse - uMouseVelocity) * 2.0 - 1.0;
+    // Compute brightness value (in the light's frame)
+    vec2 suv = rotate((uMouse - uMouseVelocity) * 2.0 - 1.0, -uAngle);
     // Vignette
     float vig = 1.0 - abs(suv.y);
     // Horizontal fade

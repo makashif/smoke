@@ -12,12 +12,18 @@ import {
 
 type GL = WebGL2RenderingContext | WebGLRenderingContext;
 
-function useSmokeShader() {
+function useSmokeShader(angle: number) {
   preload("/noise.png", { as: "image" });
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const logoRef = useRef<SVGSVGElement>(null);
   const [initialized, setInitialized] = useState(false);
+
+  // Read by the render loop, written by the prop and by the dev GUI
+  const angleRef = useRef(angle);
+  useEffect(() => {
+    angleRef.current = angle;
+  }, [angle]);
 
   useEffect(() => {
     let logoSrc: string;
@@ -179,6 +185,7 @@ function useSmokeShader() {
       resolution: gl.getUniformLocation(displayProgram!, "uResolution"),
       logoScale: gl.getUniformLocation(displayProgram!, "uLogoScale"),
       offset: gl.getUniformLocation(displayProgram!, "uOffset"),
+      angle: gl.getUniformLocation(displayProgram!, "uAngle"),
       noiseTexture: gl.getUniformLocation(displayProgram!, "uNoiseTexture"),
       logoTexture: gl.getUniformLocation(displayProgram!, "uLogoTexture"),
       trailTexture: gl.getUniformLocation(displayProgram!, "uTrailTexture"),
@@ -189,6 +196,7 @@ function useSmokeShader() {
       deltaTime: gl.getUniformLocation(trailProgram!, "uDeltaTime"),
       resolution: gl.getUniformLocation(trailProgram!, "uResolution"),
       logoScale: gl.getUniformLocation(trailProgram!, "uLogoScale"),
+      angle: gl.getUniformLocation(trailProgram!, "uAngle"),
       mouse: gl.getUniformLocation(trailProgram!, "uMouse"),
       mouseVelocity: gl.getUniformLocation(trailProgram!, "uMouseVelocity"),
       noiseTexture: gl.getUniformLocation(trailProgram!, "uNoiseTexture"),
@@ -326,7 +334,7 @@ function useSmokeShader() {
           Math.min(
             (canvas.getBoundingClientRect().right -
               logoSvg.getBoundingClientRect().right) /
-              263,
+            263,
             1,
           ));
 
@@ -449,6 +457,7 @@ function useSmokeShader() {
           smoothedMouse[1] += deltaY;
 
           const nextTarget = (currentTarget + 1) % 2;
+          const angleRad = (angleRef.current * Math.PI) / 180;
 
           // Trail pass (into the off-screen target, which is `resolutionScale` of
           // the canvas size — the viewport has to match or the trail renders
@@ -458,6 +467,7 @@ function useSmokeShader() {
           gl!.useProgram(trailProgram!);
           gl!.uniform1f(trailUniforms.time, 0.001 * time);
           gl!.uniform1f(trailUniforms.deltaTime, deltaTime);
+          gl!.uniform1f(trailUniforms.angle, angleRad);
           gl!.uniform2f(trailUniforms.mouse, mouse[0], mouse[1]);
           gl!.uniform2f(
             trailUniforms.mouseVelocity,
@@ -480,6 +490,7 @@ function useSmokeShader() {
           gl!.viewport(0, 0, canvas.width, canvas.height);
           gl!.useProgram(displayProgram!);
           gl!.uniform1f(displayUniforms.time, 0.001 * time);
+          gl!.uniform1f(displayUniforms.angle, angleRad);
           gl!.activeTexture(gl!.TEXTURE0);
           gl!.bindTexture(gl!.TEXTURE_2D, noiseTexture);
           gl!.uniform1i(displayUniforms.noiseTexture, 0);
@@ -526,6 +537,48 @@ function useSmokeShader() {
       programs.forEach((program) => gl.deleteProgram(program));
     };
 
+    // Dev GUI
+    let gui: import("lil-gui").GUI | null = null;
+
+    const guiRequested =
+      process.env.NODE_ENV === "development" ||
+      new URLSearchParams(window.location.search).has("gui");
+
+    if (guiRequested) {
+      import("lil-gui").then(({ GUI }) => {
+        if (disposed) return;
+
+        gui = new GUI({ title: "Smoke" });
+
+        const params = {
+          angle: angleRef.current,
+          right: () => setAngle(0),
+          top: () => setAngle(90),
+          left: () => setAngle(180),
+          bottom: () => setAngle(270),
+        };
+
+        const direction = gui.addFolder("Direction");
+        const slider = direction
+          .add(params, "angle", -360, 360, 1)
+          .name("Angle (deg)")
+          .onChange((value: number) => {
+            angleRef.current = value;
+          });
+
+        function setAngle(value: number) {
+          angleRef.current = value;
+          params.angle = value;
+          slider.updateDisplay();
+        }
+
+        direction.add(params, "right").name("Source: right (0)");
+        direction.add(params, "top").name("Source: top (90)");
+        direction.add(params, "left").name("Source: left (180)");
+        direction.add(params, "bottom").name("Source: bottom (270)");
+      });
+    }
+
     window.addEventListener("mousemove", handleMouseMove, { passive: true });
     window.addEventListener("resize", handleResize);
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -541,6 +594,7 @@ function useSmokeShader() {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("beforeunload", dispose);
       dispose();
+      if (gui) gui.destroy();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canvasRef]);
@@ -548,8 +602,13 @@ function useSmokeShader() {
   return [canvasRef, logoRef] as const;
 }
 
-export default function SmokeHero() {
-  const [canvasRef, logoRef] = useSmokeShader();
+/**
+ * `angle` swings the light source around the logo, in degrees:
+ * 0 = right (the original), 90 = top, 180 = left, 270 = bottom.
+ * Tune it live with the GUI (dev, or `?gui` on any build), then set it here.
+ */
+export default function SmokeHero({ angle = 0 }: { angle?: number }) {
+  const [canvasRef, logoRef] = useSmokeShader(angle);
 
   return (
     <>
