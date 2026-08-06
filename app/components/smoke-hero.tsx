@@ -203,6 +203,23 @@ function useSmokeShader() {
       createFramebuffer(trailTextures[1]),
     ];
     let currentTarget = 0;
+    // Size the trail targets are currently allocated at
+    let targetWidth = Math.floor(canvas.width * resolutionScale);
+    let targetHeight = Math.floor(canvas.height * resolutionScale);
+
+    // The trail buffer's neutral state is (0.5, 0.5, 0, 0), not black: rg carry a
+    // signed direction. Zeroed targets read as full negative deflection and the
+    // shader has to decay back out of it, so clear them explicitly.
+    function clearTrailTargets() {
+      for (let i = 0; i < 2; i++) {
+        gl!.bindFramebuffer(gl!.FRAMEBUFFER, trailFramebuffers[i]);
+        gl!.clearColor(0.5, 0.5, 0, 0);
+        gl!.clear(gl!.COLOR_BUFFER_BIT);
+      }
+      gl!.bindFramebuffer(gl!.FRAMEBUFFER, null);
+    }
+
+    clearTrailTargets();
 
     function loadTexture(url: string, repeat = false) {
       return new Promise<WebGLTexture>((resolve, reject) => {
@@ -324,20 +341,28 @@ function useSmokeShader() {
 
       gl!.viewport(0, 0, canvas.width, canvas.height);
 
-      // Resize the ping-pong targets
-      for (let i = 0; i < 2; i++) {
-        gl!.bindTexture(gl!.TEXTURE_2D, trailTextures[i]);
-        gl!.texImage2D(
-          gl!.TEXTURE_2D,
-          0,
-          gl!.RGBA,
-          Math.floor(canvas.width * resolutionScale),
-          Math.floor(canvas.height * resolutionScale),
-          0,
-          gl!.RGBA,
-          gl!.UNSIGNED_BYTE,
-          null,
-        );
+      // Resize the ping-pong targets, but only when the size actually changed —
+      // re-allocating discards the accumulated trail.
+      const width = Math.floor(canvas.width * resolutionScale);
+      const height = Math.floor(canvas.height * resolutionScale);
+      if (width !== targetWidth || height !== targetHeight) {
+        targetWidth = width;
+        targetHeight = height;
+        for (let i = 0; i < 2; i++) {
+          gl!.bindTexture(gl!.TEXTURE_2D, trailTextures[i]);
+          gl!.texImage2D(
+            gl!.TEXTURE_2D,
+            0,
+            gl!.RGBA,
+            width,
+            height,
+            0,
+            gl!.RGBA,
+            gl!.UNSIGNED_BYTE,
+            null,
+          );
+        }
+        clearTrailTargets();
       }
 
       // Swap in a different logo resolution if needed
@@ -377,9 +402,22 @@ function useSmokeShader() {
 
         const render = (time: number) => {
           if (disposed) return;
+
+          // A backgrounded tab, a throttled frame or the very first frame leaves a
+          // gap that is not a real frame time. Counting it would measure the pause
+          // as ~0 fps and needlessly drop the resolution, so restart the sample.
+          // The threshold sits well below any real frame rate so that a genuinely
+          // slow device is still measured and still gets scaled down.
+          const resumed = lastTime === 0 || time - lastTime > 500;
           deltaTime =
             lastTime > 0 ? Math.min((time - lastTime) * 0.001, 0.05) : 0.0167;
           lastTime = time;
+
+          if (resumed) {
+            frames = 0;
+            fpsTime = time;
+            scaleTime = time;
+          }
           frames++;
 
           // Adaptive resolution scaling
@@ -400,17 +438,23 @@ function useSmokeShader() {
             }
           }
 
-          const velocity = [
-            mouse[0] - smoothedMouse[0],
-            mouse[1] - smoothedMouse[1],
-          ];
-          smoothedMouse[0] += velocity[0];
-          smoothedMouse[1] += velocity[1];
+          const deltaX = mouse[0] - smoothedMouse[0];
+          const deltaY = mouse[1] - smoothedMouse[1];
+          // A pointer re-entering the window after a tab or app switch jumps
+          // across the canvas in a single frame. That is not a swipe, so follow it
+          // without painting the streak such a velocity would imply.
+          const teleported = Math.abs(deltaX) > 0.35 || Math.abs(deltaY) > 0.35;
+          const velocity = teleported ? [0, 0] : [deltaX, deltaY];
+          smoothedMouse[0] += deltaX;
+          smoothedMouse[1] += deltaY;
 
           const nextTarget = (currentTarget + 1) % 2;
 
-          // Trail pass (into the off-screen target)
+          // Trail pass (into the off-screen target, which is `resolutionScale` of
+          // the canvas size — the viewport has to match or the trail renders
+          // clipped and misaligned with the cursor)
           gl!.bindFramebuffer(gl!.FRAMEBUFFER, trailFramebuffers[nextTarget]);
+          gl!.viewport(0, 0, targetWidth, targetHeight);
           gl!.useProgram(trailProgram!);
           gl!.uniform1f(trailUniforms.time, 0.001 * time);
           gl!.uniform1f(trailUniforms.deltaTime, deltaTime);
@@ -431,8 +475,9 @@ function useSmokeShader() {
           gl!.uniform1i(trailUniforms.logoTexture, 2);
           gl!.drawArrays(gl!.TRIANGLE_STRIP, 0, 4);
 
-          // Display pass
+          // Display pass (always full canvas resolution)
           gl!.bindFramebuffer(gl!.FRAMEBUFFER, null);
+          gl!.viewport(0, 0, canvas.width, canvas.height);
           gl!.useProgram(displayProgram!);
           gl!.uniform1f(displayUniforms.time, 0.001 * time);
           gl!.activeTexture(gl!.TEXTURE0);
@@ -516,8 +561,7 @@ export default function SmokeHero() {
           viewBox="0 0 1200 576"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
-          preserveAspectRatio="xMidYMid meet"
-          className="smoke-hero-logo h-1/2 w-auto"
+          className="smoke-hero-logo h-1/2"
         />
       </div>
       <canvas
