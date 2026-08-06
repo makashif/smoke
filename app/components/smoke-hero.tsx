@@ -12,18 +12,37 @@ import {
 
 type GL = WebGL2RenderingContext | WebGLRenderingContext;
 
-function useSmokeShader(angle: number) {
+type SmokeStats = { fps: number; scale: number };
+
+function useSmokeShader(
+  angle: number,
+  logoOverride?: string,
+  onStats?: (stats: SmokeStats) => void,
+) {
   preload("/noise.png", { as: "image" });
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const logoRef = useRef<SVGSVGElement>(null);
   const [initialized, setInitialized] = useState(false);
 
-  // Read by the render loop, written by the prop and by the dev GUI
+  // Read by the render loop, written by the prop and by the admin panel
   const angleRef = useRef(angle);
   useEffect(() => {
     angleRef.current = angle;
   }, [angle]);
+
+  // An explicit texture (from the admin encoder) replaces the responsive set
+  const logoOverrideRef = useRef(logoOverride);
+  const logoDirtyRef = useRef(false);
+  useEffect(() => {
+    logoOverrideRef.current = logoOverride;
+    logoDirtyRef.current = true;
+  }, [logoOverride]);
+
+  const statsRef = useRef(onStats);
+  useEffect(() => {
+    statsRef.current = onStats;
+  }, [onStats]);
 
   useEffect(() => {
     let logoSrc: string;
@@ -310,6 +329,7 @@ function useSmokeShader(angle: number) {
 
     // Pick the logo resolution that matches the canvas size
     const getLogoSrc = () => {
+      if (logoOverrideRef.current) return logoOverrideRef.current;
       const target = canvasRef.current;
       if (!target) return "";
       if (target.width >= 900) return "/logo.png";
@@ -433,6 +453,7 @@ function useSmokeShader(angle: number) {
             fps = Math.round((1000 * frames) / (time - fpsTime));
             fpsTime = time;
             frames = 0;
+            statsRef.current?.({ fps, scale: resolutionScale });
 
             if (time - scaleTime >= 2000) {
               if (fps < 30 && resolutionScale > 0.5) {
@@ -455,6 +476,11 @@ function useSmokeShader(angle: number) {
           const velocity = teleported ? [0, 0] : [deltaX, deltaY];
           smoothedMouse[0] += deltaX;
           smoothedMouse[1] += deltaY;
+
+          if (logoDirtyRef.current) {
+            logoDirtyRef.current = false;
+            updateUniforms();
+          }
 
           const nextTarget = (currentTarget + 1) % 2;
           const angleRad = (angleRef.current * Math.PI) / 180;
@@ -537,48 +563,6 @@ function useSmokeShader(angle: number) {
       programs.forEach((program) => gl.deleteProgram(program));
     };
 
-    // Dev GUI
-    let gui: import("lil-gui").GUI | null = null;
-
-    const guiRequested =
-      process.env.NODE_ENV === "development" ||
-      new URLSearchParams(window.location.search).has("gui");
-
-    if (guiRequested) {
-      import("lil-gui").then(({ GUI }) => {
-        if (disposed) return;
-
-        gui = new GUI({ title: "Smoke" });
-
-        const params = {
-          angle: angleRef.current,
-          right: () => setAngle(0),
-          top: () => setAngle(90),
-          left: () => setAngle(180),
-          bottom: () => setAngle(270),
-        };
-
-        const direction = gui.addFolder("Direction");
-        const slider = direction
-          .add(params, "angle", -360, 360, 1)
-          .name("Angle (deg)")
-          .onChange((value: number) => {
-            angleRef.current = value;
-          });
-
-        function setAngle(value: number) {
-          angleRef.current = value;
-          params.angle = value;
-          slider.updateDisplay();
-        }
-
-        direction.add(params, "right").name("Source: right (0)");
-        direction.add(params, "top").name("Source: top (90)");
-        direction.add(params, "left").name("Source: left (180)");
-        direction.add(params, "bottom").name("Source: bottom (270)");
-      });
-    }
-
     window.addEventListener("mousemove", handleMouseMove, { passive: true });
     window.addEventListener("resize", handleResize);
     document.addEventListener("visibilitychange", handleVisibilityChange);
@@ -594,7 +578,6 @@ function useSmokeShader(angle: number) {
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("beforeunload", dispose);
       dispose();
-      if (gui) gui.destroy();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [canvasRef]);
@@ -605,10 +588,21 @@ function useSmokeShader(angle: number) {
 /**
  * `angle` swings the light source around the logo, in degrees:
  * 0 = right (the original), 90 = top, 180 = left, 270 = bottom.
- * Tune it live with the GUI (dev, or `?gui` on any build), then set it here.
+ * Tune it on /admin, then set it here.
+ *
+ * `logoSrc` overrides the responsive /logo.png set with a single texture —
+ * used by /admin to preview a freshly encoded logo before you save it.
  */
-export default function SmokeHero({ angle = 0 }: { angle?: number }) {
-  const [canvasRef, logoRef] = useSmokeShader(angle);
+export default function SmokeHero({
+  angle = 0,
+  logoSrc,
+  onStats,
+}: {
+  angle?: number;
+  logoSrc?: string;
+  onStats?: (stats: SmokeStats) => void;
+}) {
+  const [canvasRef, logoRef] = useSmokeShader(angle, logoSrc, onStats);
 
   return (
     <>
