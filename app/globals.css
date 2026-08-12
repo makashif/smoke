@@ -19,10 +19,17 @@
   }
 }
 
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  /* The hero is a dark room — never flash white before the canvas mounts */
+  background: #000;
+  color: var(--hero-ink, #e8ecf4);
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+::selection {
+  background: var(--hero-accent, #ffd166);
+  color: #140d02;
 }
 
 /* Smoke hero: canvas fades in over 1s, the placeholder logo fades out over 0.5s */
@@ -52,4 +59,190 @@ body {
 .smoke-hero-logo {
   opacity: 0;
   animation: smoke-hero-logo-out 0.5s ease-out both;
+}
+
+/* ---------------------------------------------------------------------------
+   Hero chrome
+   A title card framing the mark. Everything enters on one expo-out curve, so
+   the frame, the rules and the type feel like a single camera move rather than
+   a pile of separate animations.
+   --------------------------------------------------------------------------- */
+
+:root {
+  --hero-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --hero-ink: #e8ecf4;
+  --hero-muted: #8f9ab0;
+  --hero-line: rgba(255, 255, 255, 0.09);
+  --hero-accent: #ffd166;
+}
+
+@keyframes hero-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
+}
+
+@keyframes hero-draw-x {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@keyframes hero-draw-y {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes hero-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+.hero-rise {
+  animation: hero-rise 1.1s var(--hero-ease) both;
+}
+
+.hero-fade {
+  animation: hero-fade 1.6s ease-out both;
+}
+
+.hero-draw-x {
+  animation: hero-draw-x 1.4s var(--hero-ease) both;
+}
+
+.hero-draw-y {
+  animation: hero-draw-y 1.4s var(--hero-ease) both;
+}
+
+/* The mark itself resolves out of the smoke first — the chrome follows it in. */
+.hero-d1 { animation-delay: 0.55s; }
+.hero-d2 { animation-delay: 0.7s; }
+.hero-d3 { animation-delay: 0.9s; }
+.hero-d4 { animation-delay: 1.05s; }
+.hero-d5 { animation-delay: 1.2s; }
+.hero-d6 { animation-delay: 1.35s; }
+
+.hero-label {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 10px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--hero-muted);
+}
+
+@media (min-width: 768px) {
+  .hero-label {
+    font-size: 10.5px;
+  }
+}
+
+/* Declared after .hero-label so they win without !important games */
+.hero-label-ink {
+  color: var(--hero-ink);
+}
+
+.hero-label-dim {
+  color: rgba(232, 236, 244, 0.45);
+}
+
+.hero-brand {
+  letter-spacing: 0.3em;
+  color: var(--hero-ink);
+}
+
+.hero-link {
+  position: relative;
+  color: var(--hero-muted);
+  transition: color 0.35s var(--hero-ease);
+}
+
+.hero-link::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -5px;
+  height: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: right;
+  transition: transform 0.45s var(--hero-ease);
+}
+
+.hero-link:hover {
+  color: var(--hero-ink);
+}
+
+.hero-link:hover::after {
+  transform: scaleX(1);
+  transform-origin: left;
+}
+
+.hero-cta {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  color: var(--hero-ink);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  transition:
+    color 0.4s var(--hero-ease),
+    border-color 0.4s var(--hero-ease);
+}
+
+.hero-cta::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(120deg, #ff7a18, var(--hero-accent));
+  transform: translateY(101%);
+  transition: transform 0.5s var(--hero-ease);
+}
+
+.hero-cta:hover {
+  color: #140d02;
+  border-color: transparent;
+}
+
+.hero-cta:hover::before {
+  transform: none;
+}
+
+/* Cinematic falloff: a soft vignette plus a heavier floor so the type at the
+   bottom keeps its contrast whatever the smoke is doing behind it. */
+.hero-vignette {
+  background:
+    radial-gradient(
+      120% 80% at 50% 45%,
+      transparent 40%,
+      rgba(0, 0, 0, 0.55) 100%
+    ),
+    linear-gradient(to top, rgba(0, 0, 0, 0.72) 0%, transparent 32%),
+    linear-gradient(to bottom, rgba(0, 0, 0, 0.6) 0%, transparent 26%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .smoke-hero-canvas,
+  .hero-rise,
+  .hero-fade,
+  .hero-draw-x,
+  .hero-draw-y {
+    animation-duration: 0.01ms;
+    animation-delay: 0ms;
+  }
 }
