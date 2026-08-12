@@ -350,6 +350,50 @@
   padding: 0 0 3px;
 }
 
+.sw {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  cursor: pointer;
+  transition: background 0.18s;
+}
+
+.sw::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform 0.18s;
+}
+
+.swOn {
+  background: linear-gradient(90deg, #ff7a18, #ffd166);
+}
+
+.swOn::after {
+  transform: translateX(16px);
+}
+
+.fadePad {
+  width: 100%;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: #0d0f14;
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+}
+
 .preview {
   width: 100%;
   border-radius: 7px;

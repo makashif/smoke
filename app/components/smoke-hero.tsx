@@ -14,9 +14,32 @@ type GL = WebGL2RenderingContext | WebGLRenderingContext;
 
 type SmokeStats = { fps: number; scale: number };
 
+/**
+ * Alpha dissolve applied at render time rather than baked into the texture.
+ * `offset` is measured *relative to the smoke direction*, which is what makes
+ * the fade follow the light when the angle changes.
+ */
+export type SmokeFade = {
+  enabled: boolean;
+  /** Degrees relative to the smoke angle. 0 = fade runs along the light axis */
+  offset: number;
+  /** Pointers along that axis, in signed screen uv (-1 .. 1) */
+  start: number;
+  end: number;
+};
+
+export const DEFAULT_FADE: SmokeFade = {
+  enabled: true,
+  offset: 40,
+  start: -0.8,
+  end: 0.6,
+};
+
 function useSmokeShader(
   angle: number,
   logoOverride?: string,
+  logoOpacity: number = 1.0,
+  fade: SmokeFade = DEFAULT_FADE,
   onStats?: (stats: SmokeStats) => void,
 ) {
   preload("/noise.png", { as: "image" });
@@ -33,11 +56,18 @@ function useSmokeShader(
 
   // An explicit texture (from the admin encoder) replaces the responsive set
   const logoOverrideRef = useRef(logoOverride);
+  const logoOpacityRef = useRef(logoOpacity);
   const logoDirtyRef = useRef(false);
   useEffect(() => {
     logoOverrideRef.current = logoOverride;
+    logoOpacityRef.current = logoOpacity;
     logoDirtyRef.current = true;
-  }, [logoOverride]);
+  }, [logoOverride, logoOpacity]);
+
+  const fadeRef = useRef(fade);
+  useEffect(() => {
+    fadeRef.current = fade;
+  }, [fade]);
 
   const statsRef = useRef(onStats);
   useEffect(() => {
@@ -154,8 +184,10 @@ function useSmokeShader(
         gl!.TEXTURE_2D,
         0,
         gl!.RGBA,
-        Math.floor(canvas.width * resolutionScale),
-        Math.floor(canvas.height * resolutionScale),
+        // Never zero: a zero-sized attachment makes the framebuffer incomplete.
+        // The real size lands on the first updateUniforms / resize.
+        Math.max(1, Math.floor(canvas.width * resolutionScale)),
+        Math.max(1, Math.floor(canvas.height * resolutionScale)),
         0,
         gl!.RGBA,
         gl!.UNSIGNED_BYTE,
@@ -205,9 +237,14 @@ function useSmokeShader(
       logoScale: gl.getUniformLocation(displayProgram!, "uLogoScale"),
       offset: gl.getUniformLocation(displayProgram!, "uOffset"),
       angle: gl.getUniformLocation(displayProgram!, "uAngle"),
+      fadeDir: gl.getUniformLocation(displayProgram!, "uFadeDir"),
+      fadeRange: gl.getUniformLocation(displayProgram!, "uFadeRange"),
+      fadeMix: gl.getUniformLocation(displayProgram!, "uFadeMix"),
       noiseTexture: gl.getUniformLocation(displayProgram!, "uNoiseTexture"),
       logoTexture: gl.getUniformLocation(displayProgram!, "uLogoTexture"),
       trailTexture: gl.getUniformLocation(displayProgram!, "uTrailTexture"),
+      logoRatio: gl.getUniformLocation(displayProgram!, "uLogoRatio"),
+      logoOpacity: gl.getUniformLocation(displayProgram!, "uLogoOpacity"),
     };
 
     const trailUniforms = {
@@ -221,6 +258,8 @@ function useSmokeShader(
       noiseTexture: gl.getUniformLocation(trailProgram!, "uNoiseTexture"),
       logoTexture: gl.getUniformLocation(trailProgram!, "uLogoTexture"),
       previousFrame: gl.getUniformLocation(trailProgram!, "uPreviousFrame"),
+      logoRatio: gl.getUniformLocation(trailProgram!, "uLogoRatio"),
+      logoOpacity: gl.getUniformLocation(trailProgram!, "uLogoOpacity"),
     };
 
     // Ping-pong targets
@@ -231,8 +270,8 @@ function useSmokeShader(
     ];
     let currentTarget = 0;
     // Size the trail targets are currently allocated at
-    let targetWidth = Math.floor(canvas.width * resolutionScale);
-    let targetHeight = Math.floor(canvas.height * resolutionScale);
+    let targetWidth = Math.max(1, Math.floor(canvas.width * resolutionScale));
+    let targetHeight = Math.max(1, Math.floor(canvas.height * resolutionScale));
 
     // The trail buffer's neutral state is (0.5, 0.5, 0, 0), not black: rg carry a
     // signed direction. Zeroed targets read as full negative deflection and the
@@ -249,7 +288,7 @@ function useSmokeShader(
     clearTrailTargets();
 
     function loadTexture(url: string, repeat = false) {
-      return new Promise<WebGLTexture>((resolve, reject) => {
+      return new Promise<{ texture: WebGLTexture, ratio: number }>((resolve, reject) => {
         const image = new Image();
         const texture = gl!.createTexture()!;
         textures.push(texture);
@@ -272,6 +311,7 @@ function useSmokeShader(
           if (disposed) return;
           let width = image.width;
           let height = image.height;
+          const ratio = width / height;
 
           if (width > maxTextureSize || height > maxTextureSize) {
             const factor = Math.min(
@@ -319,7 +359,7 @@ function useSmokeShader(
             gl!.TEXTURE_WRAP_T,
             repeat ? gl!.REPEAT : gl!.CLAMP_TO_EDGE,
           );
-          resolve(texture);
+          resolve({ texture, ratio });
         };
 
         image.onerror = () => reject(url);
@@ -337,6 +377,8 @@ function useSmokeShader(
       return "/logoQuat.png";
     };
 
+    let currentLogoImageRatio = 1200 / 576;
+
     function updateUniforms() {
       if (!canvas || !logoSvg || disposed) return;
 
@@ -346,6 +388,11 @@ function useSmokeShader(
         (logoSvg.clientWidth /
           logoSvg.viewBox.baseVal.width /
           (logoSvg.clientHeight / logoSvg.viewBox.baseVal.height));
+
+      // The logo's aspect is a property of the image, never of the viewport.
+      // Measuring the placeholder SVG here returned 2x the viewport aspect,
+      // which squashed the logo on any screen that was not ~2:1.
+      const logoRatio = currentLogoImageRatio;
 
       // Horizontal offset when the logo sits close to the right edge
       const offsetX =
@@ -361,18 +408,22 @@ function useSmokeShader(
       gl!.useProgram(displayProgram!);
       gl!.uniform2f(displayUniforms.resolution, canvas.width, canvas.height);
       gl!.uniform1f(displayUniforms.logoScale, logoScale);
+      gl!.uniform1f(displayUniforms.logoRatio, logoRatio);
+      gl!.uniform1f(displayUniforms.logoOpacity, logoOpacityRef.current);
       gl!.uniform2f(displayUniforms.offset, offsetX, 0);
 
       gl!.useProgram(trailProgram!);
       gl!.uniform2f(trailUniforms.resolution, canvas.width, canvas.height);
       gl!.uniform1f(trailUniforms.logoScale, logoScale);
+      gl!.uniform1f(trailUniforms.logoRatio, logoRatio);
+      gl!.uniform1f(trailUniforms.logoOpacity, logoOpacityRef.current);
 
       gl!.viewport(0, 0, canvas.width, canvas.height);
 
       // Resize the ping-pong targets, but only when the size actually changed —
       // re-allocating discards the accumulated trail.
-      const width = Math.floor(canvas.width * resolutionScale);
-      const height = Math.floor(canvas.height * resolutionScale);
+      const width = Math.max(1, Math.floor(canvas.width * resolutionScale));
+      const height = Math.max(1, Math.floor(canvas.height * resolutionScale));
       if (width !== targetWidth || height !== targetHeight) {
         targetWidth = width;
         targetHeight = height;
@@ -397,8 +448,17 @@ function useSmokeShader(
       const nextSrc = getLogoSrc();
       if (logoSrc !== nextSrc) {
         logoSrc = nextSrc;
-        loadTexture(logoSrc).then((texture) => {
-          logoTexture = texture;
+        loadTexture(logoSrc).then((res) => {
+          logoTexture = res.texture;
+          currentLogoImageRatio = res.ratio;
+          if (!disposed && gl) {
+            gl.useProgram(displayProgram!);
+            gl.uniform1f(displayUniforms.logoRatio, res.ratio);
+            gl.uniform1f(displayUniforms.logoOpacity, logoOpacityRef.current);
+            gl.useProgram(trailProgram!);
+            gl.uniform1f(trailUniforms.logoRatio, res.ratio);
+            gl.uniform1f(trailUniforms.logoOpacity, logoOpacityRef.current);
+          }
         });
       }
     }
@@ -423,9 +483,11 @@ function useSmokeShader(
 
     logoSrc = getLogoSrc();
     Promise.all([loadTexture("/noise.png", true), loadTexture(logoSrc)]).then(
-      ([noiseTexture, initialLogoTexture]) => {
+      ([noiseRes, initialLogoRes]) => {
         if (disposed) return;
-        logoTexture = initialLogoTexture;
+        const noiseTexture = noiseRes.texture;
+        logoTexture = initialLogoRes.texture;
+        currentLogoImageRatio = initialLogoRes.ratio;
         updateUniforms();
 
         const render = (time: number) => {
@@ -517,6 +579,22 @@ function useSmokeShader(
           gl!.useProgram(displayProgram!);
           gl!.uniform1f(displayUniforms.time, 0.001 * time);
           gl!.uniform1f(displayUniforms.angle, angleRad);
+
+          // The fade axis is stored relative to the light, so rotating the smoke
+          // carries the dissolve around with it.
+          const fadeNow = fadeRef.current;
+          const fadeRad = angleRad + (fadeNow.offset * Math.PI) / 180;
+          gl!.uniform2f(
+            displayUniforms.fadeDir,
+            Math.cos(fadeRad),
+            Math.sin(fadeRad),
+          );
+          gl!.uniform2f(
+            displayUniforms.fadeRange,
+            fadeNow.start,
+            fadeNow.end,
+          );
+          gl!.uniform1f(displayUniforms.fadeMix, fadeNow.enabled ? 1 : 0);
           gl!.activeTexture(gl!.TEXTURE0);
           gl!.bindTexture(gl!.TEXTURE_2D, noiseTexture);
           gl!.uniform1i(displayUniforms.noiseTexture, 0);
@@ -596,13 +674,23 @@ function useSmokeShader(
 export default function SmokeHero({
   angle = 0,
   logoSrc,
+  logoOpacity = 1.0,
+  fade = DEFAULT_FADE,
   onStats,
 }: {
   angle?: number;
   logoSrc?: string;
+  logoOpacity?: number;
+  fade?: SmokeFade;
   onStats?: (stats: SmokeStats) => void;
 }) {
-  const [canvasRef, logoRef] = useSmokeShader(angle, logoSrc, onStats);
+  const [canvasRef, logoRef] = useSmokeShader(
+    angle,
+    logoSrc,
+    logoOpacity,
+    fade,
+    onStats,
+  );
 
   return (
     <>

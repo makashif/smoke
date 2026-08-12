@@ -1,7 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import SmokeHero from "../components/smoke-hero";
+import SmokeHero, {
+  DEFAULT_FADE,
+  type SmokeFade,
+} from "../components/smoke-hero";
 import {
   DEFAULT_ENCODE,
   downloadCanvas,
@@ -77,10 +80,158 @@ const PRESETS = [
   { label: "Bottom", angle: 270 },
 ];
 
+function Toggle({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: boolean;
+  onChange: (value: boolean) => void;
+}) {
+  return (
+    <div className={styles.row}>
+      <span className={styles.lab}>{label}</span>
+      <span className={styles.ctrl}>
+        <button
+          type="button"
+          className={`${styles.sw} ${value ? styles.swOn : ""}`}
+          onClick={() => onChange(!value)}
+          aria-pressed={value}
+          aria-label={label}
+        />
+      </span>
+    </div>
+  );
+}
+
+/**
+ * The two fade pointers, dragged in the frame they actually act in. The axis is
+ * drawn at `angle + offset` so it visibly swings when the smoke direction does.
+ */
+function FadePad({
+  fade,
+  angle,
+  logo,
+  onChange,
+}: {
+  fade: SmokeFade;
+  angle: number;
+  logo: HTMLCanvasElement | null;
+  onChange: (next: SmokeFade) => void;
+}) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  const dragging = useRef<"start" | "end" | null>(null);
+
+  const radians = ((angle + fade.offset) * Math.PI) / 180;
+  const dirX = Math.cos(radians);
+  const dirY = Math.sin(radians);
+
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    const width = (canvas.width = canvas.clientWidth * 2);
+    const height = (canvas.height = Math.round(width * 0.5));
+    const ctx = canvas.getContext("2d")!;
+
+    // uv (-1..1, y up) -> canvas pixels
+    const px = (x: number, y: number): [number, number] => [
+      ((x + 1) / 2) * width,
+      ((1 - y) / 2) * height,
+    ];
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = "#0d0f14";
+    ctx.fillRect(0, 0, width, height);
+
+    if (logo) {
+      ctx.globalAlpha = 0.5;
+      const h = (width / logo.width) * logo.height;
+      ctx.drawImage(logo, 0, (height - h) / 2, width, h);
+      ctx.globalAlpha = 1;
+    }
+
+    // Axis
+    ctx.strokeStyle = "rgba(255,255,255,.25)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(...px(-dirX * 1.6, -dirY * 1.6));
+    ctx.lineTo(...px(dirX * 1.6, dirY * 1.6));
+    ctx.stroke();
+
+    // Segment between the pointers, drawn as the dissolve it represents
+    const a = px(dirX * fade.start, dirY * fade.start);
+    const b = px(dirX * fade.end, dirY * fade.end);
+    const grad = ctx.createLinearGradient(a[0], a[1], b[0], b[1]);
+    grad.addColorStop(0, "rgba(255,122,24,0)");
+    grad.addColorStop(1, "rgba(255,209,102,1)");
+    ctx.strokeStyle = grad;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    ctx.moveTo(...a);
+    ctx.lineTo(...b);
+    ctx.stroke();
+
+    for (const [point, fill] of [
+      [a, "#1a1206"],
+      [b, "#ffd166"],
+    ] as const) {
+      ctx.beginPath();
+      ctx.arc(point[0], point[1], 9, 0, Math.PI * 2);
+      ctx.fillStyle = fill;
+      ctx.fill();
+      ctx.strokeStyle = "#ffd166";
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+  }, [fade, dirX, dirY, logo]);
+
+  const project = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    const y = 1 - ((event.clientY - rect.top) / rect.height) * 2;
+    return x * dirX + y * dirY;
+  };
+
+  return (
+    <canvas
+      ref={ref}
+      className={styles.fadePad}
+      style={{ height: 96 }}
+      onPointerDown={(event) => {
+        const t = project(event);
+        dragging.current =
+          Math.abs(t - fade.start) <= Math.abs(t - fade.end) ? "start" : "end";
+        event.currentTarget.setPointerCapture(event.pointerId);
+        onChange({ ...fade, [dragging.current]: Number(t.toFixed(2)) });
+      }}
+      onPointerMove={(event) => {
+        if (!dragging.current) return;
+        onChange({
+          ...fade,
+          [dragging.current]: Number(project(event).toFixed(2)),
+        });
+      }}
+      onPointerUp={() => {
+        dragging.current = null;
+      }}
+    />
+  );
+}
+
 export default function AdminPage() {
   const [open, setOpen] = useState(true);
-  const [folders, setFolders] = useState({ direction: true, logo: true });
+  const [folders, setFolders] = useState({
+    direction: true,
+    fade: true,
+    logo: true,
+  });
   const [angle, setAngle] = useState(0);
+  const [logoOpacity, setLogoOpacity] = useState(1.0);
+  const [fade, setFade] = useState<SmokeFade>({
+    ...DEFAULT_FADE,
+    enabled: true,
+  });
   const [stats, setStats] = useState({ fps: 0, scale: 1 });
 
   const [encode, setEncode] = useState<EncodeOptions>(DEFAULT_ENCODE);
@@ -88,6 +239,9 @@ export default function AdminPage() {
   const [logoSrc, setLogoSrc] = useState<string | undefined>(undefined);
   const sourceRef = useRef<HTMLImageElement | null>(null);
   const previewRef = useRef<HTMLCanvasElement | null>(null);
+  // Kept in state (not just the ref) so the fade pad can draw the logo behind
+  // its pointers without reading a ref during render.
+  const [encodedLogo, setEncodedLogo] = useState<HTMLCanvasElement | null>(null);
 
   const toggleFolder = (key: keyof typeof folders) =>
     setFolders((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -111,6 +265,7 @@ export default function AdminPage() {
       preview.height = encoded.height;
       preview.getContext("2d")!.drawImage(encoded, 0, 0);
     }
+    setEncodedLogo(encoded);
 
     // Use raw ImageData → PNG to avoid canvas premultiplication zeroing
     // out the R,G flow field where alpha = 0.
@@ -163,7 +318,13 @@ export default function AdminPage() {
   return (
     <div className="relative h-svh w-full overflow-hidden bg-black">
       <div className="relative h-full w-full">
-        <SmokeHero angle={angle} logoSrc={logoSrc} onStats={setStats} />
+        <SmokeHero
+          angle={angle}
+          logoSrc={logoSrc}
+          logoOpacity={logoOpacity}
+          fade={fade}
+          onStats={setStats}
+        />
       </div>
 
       {!open && (
@@ -221,7 +382,63 @@ export default function AdminPage() {
                 ))}
               </div>
               <div className={styles.sub} style={{ paddingTop: 8 }}>
-                Bake it in: {`<SmokeHero angle={${angle}} />`}
+                Bake it in:{" "}
+                {`<SmokeHero angle={${angle}} ${logoOpacity !== 1 ? `logoOpacity={${logoOpacity}} ` : ""}${
+                  fade.enabled
+                    ? `fade={{ enabled: true, offset: ${fade.offset}, start: ${fade.start}, end: ${fade.end} }} `
+                    : ""
+                }/>`}
+              </div>
+            </Folder>
+
+            <Folder
+              title="Alpha fade"
+              open={folders.fade}
+              onToggle={() => toggleFolder("fade")}
+            >
+              <div className={styles.sub}>
+                Dissolves the logo along the light axis at render time, so it
+                turns with the direction instead of being baked into the PNG.
+                Drag the two pointers.
+              </div>
+              <Toggle
+                label="Enabled"
+                value={fade.enabled}
+                onChange={(enabled) => setFade((prev) => ({ ...prev, enabled }))}
+              />
+              <FadePad
+                fade={fade}
+                angle={angle}
+                logo={encodedLogo}
+                onChange={setFade}
+              />
+              <Slider
+                label="Transparent at"
+                value={fade.start}
+                min={-1.6}
+                max={1.6}
+                step={0.01}
+                onChange={(start) => setFade((prev) => ({ ...prev, start }))}
+              />
+              <Slider
+                label="Opaque at"
+                value={fade.end}
+                min={-1.6}
+                max={1.6}
+                step={0.01}
+                onChange={(end) => setFade((prev) => ({ ...prev, end }))}
+              />
+              <Slider
+                label="Axis offset"
+                value={fade.offset}
+                min={-180}
+                max={180}
+                step={1}
+                onChange={(offset) => setFade((prev) => ({ ...prev, offset }))}
+              />
+              <div className={styles.sub} style={{ paddingTop: 8 }}>
+                Offset is relative to the smoke — 0 keeps the fade square to the
+                light, ±45 runs it corner to corner.
               </div>
             </Folder>
 
@@ -243,6 +460,15 @@ export default function AdminPage() {
                 />
               </div>
               {sourceName && <div className={styles.sub}>{sourceName}</div>}
+
+              <Slider
+                label="Opacity"
+                value={logoOpacity}
+                min={0}
+                max={1}
+                step={0.01}
+                onChange={setLogoOpacity}
+              />
 
               <Slider
                 label="Blur σ"

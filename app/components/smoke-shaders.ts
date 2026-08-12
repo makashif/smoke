@@ -25,9 +25,16 @@ uniform vec2 uResolution;
 uniform float uLogoScale;
 uniform vec2 uOffset;
 uniform float uAngle;
+// Runtime alpha fade: unit axis (already rotated with the light), the two
+// pointers along it, and how much of it to apply.
+uniform vec2 uFadeDir;
+uniform vec2 uFadeRange;
+uniform float uFadeMix;
 uniform sampler2D uNoiseTexture;
 uniform sampler2D uLogoTexture;
 uniform sampler2D uTrailTexture;
+uniform float uLogoRatio;
+uniform float uLogoOpacity;
 
 //Star brightness
 #define STAR 5.0
@@ -48,7 +55,7 @@ uniform sampler2D uTrailTexture;
 // Set in both shaders!
 #define LOGO_SCALE 0.5
 // Aspect ratio (w / h)
-#define LOGO_RATIO 2.08
+// #define LOGO_RATIO 2.08
 
 // Glow strength
 #define GLOW_STRENGTH 12.0
@@ -168,7 +175,7 @@ void main() {
     vec2 suv = vUv * 2.0 - 1.0;
 
     // Compute logo scale (aspect ratio corrected)
-    vec2 scale = max(uLogoScale, 1.0 - (LOGO_RATIO / 4.0)) * ratio * vec2(LOGO_RATIO, -1.0);
+    vec2 scale = max(uLogoScale, 1.0 - (uLogoRatio / 4.0)) * ratio * vec2(uLogoRatio, -1.0);
     // Normalized logo uvs
     vec2 logoUv = 0.5 + (vUv - 0.5) / scale;
 
@@ -187,6 +194,19 @@ void main() {
     if (logoUv.x >= 0.0 && logoUv.x <= 1.0 && logoUv.y >= 0.0 && logoUv.y <= 1.0) {
         // Sample logo
         logo = texture2D(uLogoTexture, logoUv);
+        logo.b *= uLogoOpacity;
+        logo.a *= uLogoOpacity;
+
+        // Dissolve the logo along the light axis. uFadeDir is handed in already
+        // rotated, so the fade tracks the smoke direction instead of being baked
+        // into the texture's alpha. Only the drawn mask fades — b is untouched,
+        // so the dissolved part still stirs the smoke.
+        float fadeT = dot(suv, uFadeDir);
+        logo.a *= mix(
+            1.0,
+            smoothstep(uFadeRange.x, uFadeRange.y, fadeT),
+            uFadeMix
+        );
 
         // Direction vector (flipped x)
         dir = (logo.rg - 0.6);
@@ -197,11 +217,11 @@ void main() {
         // Trail distortion (0.1 seems reasonable)
         shift += 0.1 * (1.0 - logo.b) * (trailTex.rg - 0.5) * trailTex.b * ratio;
         // Correct for ratio and shift
-        vec2 logoT = (logoUv) * vec2(LOGO_RATIO, 1.0) + shift;
+        vec2 logoT = (logoUv) * vec2(uLogoRatio, 1.0) + shift;
         // Add turbulence
         logoT += (1.0 - logo.b) * turbulence(logoT, 40.0, 6.0);
         // Convert back to normalized uvs
-        logoUv = (logoT - shift) / vec2(LOGO_RATIO, 1.0);
+        logoUv = (logoT - shift) / vec2(uLogoRatio, 1.0);
 
         // Sample logo turbulence
         logoTurb = texture2D(uLogoTexture, logoUv);
@@ -290,6 +310,8 @@ uniform float uAngle;
 uniform sampler2D uNoiseTexture;
 uniform sampler2D uPreviousFrame;
 uniform sampler2D uLogoTexture;
+uniform float uLogoRatio;
+uniform float uLogoOpacity;
 
 // Trail falloff (higher = narrower)
 #define TRAIL_FALLOFF 9000.0
@@ -310,7 +332,7 @@ uniform sampler2D uLogoTexture;
 // Set in both shaders!
 #define LOGO_SCALE 0.5
 // Aspect ratio (w / h)
-#define LOGO_RATIO 2.08
+// #define LOGO_RATIO 2.08
 
 // Turbulence parameters
 #define TURB_NUM 8.0
@@ -347,13 +369,15 @@ void main() {
     vec2 ratio = min(uResolution.yx / uResolution.xy, 1.0);
 
     // Compute logo scale (aspect ratio corrected)
-    vec2 scale = max(uLogoScale, 1.0 - (LOGO_RATIO / 4.0)) * ratio * vec2(LOGO_RATIO, -1.0);
+    vec2 scale = max(uLogoScale, 1.0 - (uLogoRatio / 4.0)) * ratio * vec2(uLogoRatio, -1.0);
     // Normalized logo uvs
     vec2 logoUV = 0.5 + (vUv - 0.5) / scale;
     // Sample logo
     vec4 logo = vec4(0);
     if (logoUV.x >= 0.0 && logoUV.x <= 1.0 && logoUV.y >= 0.0 && logoUV.y <= 1.0) {
         logo = texture2D(uLogoTexture, logoUV);
+        logo.b *= uLogoOpacity;
+        logo.a *= uLogoOpacity;
     }
 
     // Delta rate
