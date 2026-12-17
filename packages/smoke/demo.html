@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>@makashif/smoke — studio</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #000; color: #e8ecf4; font: 13px/1.5 ui-sans-serif, system-ui, sans-serif; }
+      #hero { position: relative; height: 100svh; }
+      .hint { position: absolute; left: 20px; bottom: 18px; color: #8f9ab0; letter-spacing: .12em; text-transform: uppercase; font: 10px ui-monospace, monospace; }
+    </style>
+  </head>
+  <body>
+    <!-- The whole studio: smoke + admin. Turn any logo into the texture, then copy the config. -->
+    <div id="hero">
+      <span class="hint">@makashif/smoke · press G for the panel</span>
+    </div>
+    <script src="./dist/smoke.min.js"></script>
+    <script>
+      MakashifSmoke.createSmoke("#hero", { text: "SMOKE", admin: true });
+    </script>
+  </body>
+</html>

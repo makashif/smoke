@@ -1,0 +1,109 @@
+{
+  "name": "@makashif/smoke",
+  "version": "2.0.0",
+  "description": "Cinematic WebGL smoke around your logo — the x.ai hero effect for any website. Drop-in for React, Next.js, Vue, Svelte, Angular, Astro or plain HTML, with an in-page admin that turns any logo or wordmark into the smoke texture. Zero dependencies.",
+  "type": "module",
+  "license": "MIT",
+  "author": "Muhammad Makashif",
+  "homepage": "https://makashif.com",
+  "main": "./dist/index.cjs",
+  "module": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "unpkg": "./dist/smoke.min.js",
+  "jsdelivr": "./dist/smoke.min.js",
+  "browser": "./src/index.js",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js",
+      "require": "./dist/index.cjs",
+      "default": "./src/index.js"
+    },
+    "./react": {
+      "types": "./src/react.d.ts",
+      "import": "./src/react.js",
+      "require": "./dist/react.cjs",
+      "default": "./src/react.js"
+    },
+    "./element": {
+      "types": "./src/element.d.ts",
+      "import": "./src/element.js",
+      "require": "./dist/element.cjs",
+      "default": "./src/element.js"
+    },
+    "./admin": {
+      "types": "./src/admin.d.ts",
+      "import": "./src/gui.js",
+      "require": "./dist/admin.cjs",
+      "default": "./src/gui.js"
+    },
+    "./auto": {
+      "types": "./src/index.d.ts",
+      "default": "./src/auto.js"
+    },
+    "./encoder": {
+      "types": "./src/index.d.ts",
+      "import": "./src/encoder.js",
+      "require": "./dist/encoder.cjs"
+    },
+    "./standalone": "./dist/smoke.esm.min.js",
+    "./dist/*": "./dist/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src",
+    "demo.html",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": [
+    "./src/element.js",
+    "./src/auto.js",
+    "./src/standalone.js",
+    "./dist/element.cjs",
+    "./dist/smoke.min.js",
+    "./dist/smoke.esm.min.js"
+  ],
+  "keywords": [
+    "smoke",
+    "webgl",
+    "shader",
+    "glsl",
+    "hero",
+    "logo",
+    "logo-animation",
+    "x.ai",
+    "grok",
+    "fluid",
+    "react",
+    "nextjs",
+    "vue",
+    "svelte",
+    "angular",
+    "astro",
+    "web-component",
+    "custom-element"
+  ],
+  "peerDependencies": {
+    "react": ">=17"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.1"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "prepublishOnly": "node scripts/build.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
